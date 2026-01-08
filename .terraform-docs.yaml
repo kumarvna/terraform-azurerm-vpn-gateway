@@ -1,0 +1,41 @@
+formatter: markdown
+
+settings:
+  anchor: true
+  hide-empty: true
+  indent: true
+
+recursive:
+  enabled: false
+
+output:
+  file: "README.md"
+  mode: inject
+  template: |-
+    <!-- BEGIN_AUTOMATIC_TF_DOCS -->
+    {{ .Content }}
+    <!-- END_AUTOMATIC_TF_DOCS -->
+
+content: |-
+  {{ .Header }}
+
+  {{ .Requirements }}
+
+  {{ .Providers }}
+
+  # Examples
+  ## Storage Account Module Usage
+  main.tf
+  ```hcl
+  {{ include "examples/expressroute/main.tf" }}
+  {{ include "examples/point-to-site/main.tf" }}
+  {{ include "examples/site-to-site/main.tf" }}
+  ```
+
+  {{ .Modules }}
+
+  {{ .Inputs }}
+
+  {{ .Outputs }}
+
+  {{ .Resources }}
