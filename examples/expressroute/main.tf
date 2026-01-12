@@ -1,25 +1,30 @@
 module "vpn-gateway" {
-  source  = "kumarvna/vpn-gateway/azurerm"
-  version = "1.1.0"
+  source = "git@github.com:HAVI-SC-CE/terraform-azurerm-vpn-gateway"
 
-  # Resource Group, location, VNet and Subnet details
-  resource_group_name  = "rg-shared-westeurope-01"
-  virtual_network_name = "vnet-shared-hub-westeurope-001"
-  vpn_gateway_name     = "shared-vpn-gw01"
-  gateway_type         = "ExpressRoute"
-  vpn_gw_generation    = "None"
+  # Iterate over the local map of gateways
+  for_each = local.vgw
 
-  # ExpressRoute parameters i.e. when type is ExpressRoute
-  # The Express Route Circuit can be in the same or in a different subscription
-  gateway_connection_type  = "ExpressRoute"
-  express_route_circuit_id = var.express_route_circuit_id
+  # Context-level inputs (same for all, or you can make these per-gateway if needed)
+  resource_group_name  = azurerm_resource_group.this.name
+  virtual_network_name = azurerm_virtual_network.this.name
 
-  # Adding TAG's to your Azure resources (Required)
-  tags = {
-    ProjectName  = "demo-internal"
-    Env          = "dev"
-    Owner        = "user@example.com"
-    BusinessUnit = "CORP"
-    ServiceClass = "Gold"
-  }
+  # Use the map key as the gateway name
+  vpn_gateway_name = each.key
+
+  # Pass per-gateway settings from the map value
+  gateway_type             = each.value.gateway_type
+  vpn_type                 = each.value.vpn_type
+  vpn_gw_sku               = each.value.vpn_gw_sku
+  gateway_connection_type  = each.value.gateway_connection_type
+  express_route_circuit_id = each.value.express_route_circuit_id
+
+  enable_bgp                  = each.value.enable_bgp
+  enable_active_active        = each.value.enable_active_active
+  public_ip_sku               = each.value.public_ip_sku
+  public_ip_allocation_method = each.value.public_ip_allocation_method
+  vpn_gw_generation           = each.value.vpn_gw_generation
+
+  # Tags: keep as a var, or make it per-gateway via each.value.tags
+  tags = {}
 }
+

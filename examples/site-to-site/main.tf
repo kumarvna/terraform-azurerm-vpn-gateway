@@ -1,30 +1,42 @@
 module "vpn-gateway" {
-  source  = "kumarvna/vpn-gateway/azurerm"
-  version = "1.1.0"
+  source = "git@github.com:HAVI-SC-CE/terraform-azurerm-vpn-gateway"
 
-  # Resource Group, location, VNet and Subnet details
-  # IPSec Site-to-Site connection configuration requirements
-  resource_group_name  = "rg-shared-westeurope-01"
-  virtual_network_name = "vnet-shared-hub-westeurope-001"
-  vpn_gateway_name     = "shared-vpn-gw01"
-  gateway_type         = "Vpn"
+  # Iterate over the local map of gateways
+  for_each = local.vgw
 
-  # local network gateway connection 
-  local_networks = [
-    {
-      local_gw_name         = "onpremise"
-      local_gateway_address = "8.8.8.8"
-      local_address_space   = ["10.1.0.0/24"]
-      shared_key            = "xpCGkHTBQmDvZK9HnLr7DAvH"
-    },
+  # Context-level inputs (same for all, or you can make these per-gateway if needed)
+  resource_group_name  = each.value.this.name
+  location             = each.value.this.location
+  virtual_network_name = each.value.virtual_network_name
+
+  # Use the map key as the gateway name
+  vpn_gateway_name = each.key
+
+  # Pass per-gateway settings from the map value
+  env_code                    = each.value.env_code
+  region_code                 = each.value.region_code
+  gateway_type                = each.value.gateway_type
+  vpn_type                    = each.value.vpn_type
+  vpn_gw_sku                  = each.value.vpn_gw_sku
+  gateway_connection_type     = each.value.gateway_connection_type
+  enable_bgp                  = each.value.enable_bgp
+  enable_active_active        = each.value.enable_active_active
+  public_ip_sku               = each.value.public_ip_sku
+  public_ip_allocation_method = each.value.public_ip_allocation_method
+  vpn_gw_generation           = each.value.vpn_gw_generation
+
+  # Local network gateway connections (list of objects)
+  local_networks = each.value.local_networks
+
+  gateway_connection_protocol = each.value.gateway_connection_protocol
+  local_networks_ipsec_policy = each.value.local_networks_ipsec_policy
+
+  # Tags: keep as a var, or make it per-gateway via each.value.tags
+  tags = {}
+
+  depends_on = [
+    azurerm_resource_group.this,
+    azurerm_virtual_network.this,
+    azurerm_subnet.gateway
   ]
-
-  # Adding TAG's to your Azure resources (Required)
-  tags = {
-    ProjectName  = "demo-internal"
-    Env          = "dev"
-    Owner        = "user@example.com"
-    BusinessUnit = "CORP"
-    ServiceClass = "Gold"
-  }
 }

@@ -30,7 +30,13 @@ variable "public_ip_allocation_method" {
 
 variable "public_ip_sku" {
   description = "The SKU of the Public IP. Accepted values are Basic and Standard. Defaults to Basic"
-  default     = "Basic"
+  default     = "Standard"
+}
+
+variable "public_ip_zone" {
+  description = "A list of availability zones for the Public IP. Possible values are 1, 2, and 3. This is only applicable for Standard SKU"
+  type        = list(string)
+  default     = []
 }
 
 variable "gateway_type" {
@@ -73,10 +79,23 @@ variable "bgp_asn_number" {
   default     = "65515"
 }
 
-variable "bgp_peering_address" {
-  description = "The BGP peer IP address of the virtual network gateway. This address is needed to configure the created gateway as a BGP Peer on the on-premises VPN devices. The IP address must be part of the subnet of the Virtual Network Gateway."
-  default     = ""
+
+# Single, tidy input that can emit one-or-two peering_addresses blocks.
+variable "bgp_peering_addresses" {
+  type = list(object({
+    # REQUIRED when the gateway has multiple ip_configuration blocks.
+    # Optional when there is only one ip_configuration.
+    ip_configuration_name = optional(string)
+    # APIPA must be in 169.254.21.0–169.254.22.255
+    apipa_addresses = list(string)
+  }))
+  description = <<EOT
+Zero, one or two peering-address entries. Provide at most one entry unless active_active=true, then up to two.
+When the VNG has multiple ip_configuration blocks, ip_configuration_name is required.
+EOT
+  default     = []
 }
+
 
 variable "bgp_peer_weight" {
   description = "The weight added to routes which have been learned through BGP peering. Valid values can be between 0 and 100"
@@ -89,11 +108,18 @@ variable "vpn_client_configuration" {
   default     = null
 }
 
+
 variable "local_networks" {
-  type        = list(object({ local_gw_name = string, local_gateway_address = string, local_address_space = list(string), shared_key = string }))
-  description = "List of local virtual network connections to connect to gateway"
+  type = list(object({
+    local_gw_name         = string
+    local_gateway_address = string
+    local_address_space   = list(string)
+    shared_key            = string
+  }))
+  description = "Local network gateway definitions and optional traffic selectors per connection."
   default     = []
 }
+
 
 variable "local_bgp_settings" {
   type        = list(object({ asn_number = number, peering_address = string, peer_weight = number }))
@@ -121,13 +147,39 @@ variable "gateway_connection_protocol" {
   default     = "IKEv2"
 }
 
+
 variable "local_networks_ipsec_policy" {
-  description = "IPSec policy for local networks. Only a single policy can be defined for a connection."
-  default     = null
+  description = <<EOT
+IPSec policy for local networks. Only a single policy can be defined for a connection.
+Includes optional traffic selector CIDRs for encryption domains.
+EOT
+  type = object({
+    dh_group         = string
+    ike_encryption   = string
+    ike_integrity    = string
+    ipsec_encryption = string
+    ipsec_integrity  = string
+    pfs_group        = string
+    sa_datasize      = number
+    sa_lifetime      = number
+    # Optional traffic selector CIDRs
+    traffic_selector_local_cidrs  = optional(list(string))
+    traffic_selector_remote_cidrs = optional(list(string))
+  })
+  default = null
 }
+
 
 variable "tags" {
   description = "A map of tags to add to all resources"
   type        = map(string)
   default     = {}
+}
+
+variable "env_code" {
+  type = string
+}
+
+variable "region_code" {
+  type = string
 }

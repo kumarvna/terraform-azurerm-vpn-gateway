@@ -30,11 +30,12 @@ resource "random_string" "str" {
 #---------------------------------------------
 resource "azurerm_public_ip" "pip_gw" {
   name                = lower("${var.vpn_gateway_name}-${data.azurerm_resource_group.rg.location}-gw-pip")
-  location            = data.azurerm_resource_group.rg.location
-  resource_group_name = data.azurerm_resource_group.rg.name
+  resource_group_name = var.resource_group_name
+  location            = var.location
   allocation_method   = var.public_ip_allocation_method
   sku                 = var.public_ip_sku
-  domain_name_label   = format("gw%s%s", lower(replace(var.vpn_gateway_name, "/[[:^alnum:]]/", "")), random_string.str.result)
+  domain_name_label   = format("gw%s", lower(replace(var.vpn_gateway_name, "/[[:^alnum:]]/", "")))
+  zones               = try(var.public_ip_zone, [])
   tags                = merge({ "ResourceName" = lower("${var.vpn_gateway_name}-${data.azurerm_resource_group.rg.location}-gw-pip") }, var.tags, )
 }
 
@@ -42,11 +43,12 @@ resource "azurerm_public_ip" "pip_gw" {
 resource "azurerm_public_ip" "pip_aa" {
   count               = var.enable_active_active ? 1 : 0
   name                = lower("${var.vpn_gateway_name}-${data.azurerm_resource_group.rg.location}-gw-aa-pip")
-  location            = data.azurerm_resource_group.rg.location
-  resource_group_name = data.azurerm_resource_group.rg.name
+  resource_group_name = var.resource_group_name
+  location            = var.location
   allocation_method   = var.public_ip_allocation_method
   sku                 = var.public_ip_sku
-  domain_name_label   = format("gwaa%s%s", lower(replace(var.vpn_gateway_name, "/[[:^alnum:]]/", "")), random_string.str.result)
+  domain_name_label   = format("gwaa%s", lower(replace(var.vpn_gateway_name, "/[[:^alnum:]]/", "")))
+  zones               = try(var.public_ip_zone, [])
   tags                = merge({ "ResourceName" = lower("${var.vpn_gateway_name}-${data.azurerm_resource_group.rg.location}-gw-aa-pip") }, var.tags, )
 }
 
@@ -55,8 +57,8 @@ resource "azurerm_public_ip" "pip_aa" {
 #-------------------------------
 resource "azurerm_virtual_network_gateway" "vpngw" {
   name                = var.vpn_gateway_name
-  resource_group_name = data.azurerm_resource_group.rg.name
-  location            = data.azurerm_resource_group.rg.location
+  resource_group_name = var.resource_group_name
+  location            = var.location
   type                = var.gateway_type
   vpn_type            = var.gateway_type != "ExpressRoute" ? var.vpn_type : null
   sku                 = var.gateway_type != "ExpressRoute" ? var.vpn_gw_sku : var.expressroute_sku
@@ -68,14 +70,26 @@ resource "azurerm_virtual_network_gateway" "vpngw" {
   dynamic "bgp_settings" {
     for_each = var.enable_bgp ? [true] : []
     content {
-      asn             = var.bgp_asn_number
-      peering_address = var.bgp_peering_address
-      peer_weight     = var.bgp_peer_weight
+      asn         = var.bgp_asn_number
+      peer_weight = var.bgp_peer_weight
+
+
+      dynamic "peering_addresses" {
+        for_each = var.bgp_peering_addresses
+        iterator = pa
+        content {
+          # REQUIRED if you defined multiple ip_configuration blocks on this gateway
+          ip_configuration_name = try(pa.value.ip_configuration_name, null)
+
+          # APIPA must be in 169.254.21.0–169.254.22.255 (see Azure docs)
+          apipa_addresses = pa.value.apipa_addresses
+        }
+      }
     }
   }
 
   ip_configuration {
-    name                          = "vnetGatewayConfig"
+    name                          = format("%sIpGwConfig", replace(var.vpn_gateway_name, "-", ""))
     public_ip_address_id          = azurerm_public_ip.pip_gw.id
     private_ip_address_allocation = "Dynamic"
     subnet_id                     = data.azurerm_subnet.snet.id
@@ -84,8 +98,8 @@ resource "azurerm_virtual_network_gateway" "vpngw" {
   dynamic "ip_configuration" {
     for_each = var.enable_active_active ? [true] : []
     content {
-      name                          = "vnetGatewayAAConfig"
-      public_ip_address_id          = azurerm_public_ip.pip_gw.id
+      name                          = format("%sIpGwAAConfig", replace(var.vpn_gateway_name, "-", ""))
+      public_ip_address_id          = azurerm_public_ip.pip_aa[0].id
       private_ip_address_allocation = "Dynamic"
       subnet_id                     = data.azurerm_subnet.snet.id
     }
@@ -111,9 +125,9 @@ resource "azurerm_virtual_network_gateway" "vpngw" {
 #---------------------------
 resource "azurerm_local_network_gateway" "localgw" {
   count               = length(var.local_networks)
-  name                = "localgw-${var.local_networks[count.index].local_gw_name}"
-  resource_group_name = data.azurerm_resource_group.rg.name
-  location            = data.azurerm_resource_group.rg.location
+  name                = "lgw-${var.local_networks[count.index].local_gw_name}-${var.env_code}-${var.region_code}"
+  resource_group_name = var.resource_group_name
+  location            = var.location
   gateway_address     = var.local_networks[count.index].local_gateway_address
   address_space       = var.local_networks[count.index].local_address_space
 
@@ -125,7 +139,7 @@ resource "azurerm_local_network_gateway" "localgw" {
       peer_weight         = var.local_bgp_settings[count.index].peer_weight
     }
   }
-  tags = merge({ "ResourceName" = "localgw-${var.local_networks[count.index].local_gw_name}" }, var.tags, )
+  tags = merge({ "ResourceName" = "lgw-${var.local_networks[count.index].local_gw_name}-${var.env_code}-${var.region_code}" }, var.tags, )
 }
 
 #---------------------------------------
@@ -133,9 +147,9 @@ resource "azurerm_local_network_gateway" "localgw" {
 #---------------------------------------
 resource "azurerm_virtual_network_gateway_connection" "az-hub-onprem" {
   count                           = var.gateway_connection_type == "ExpressRoute" ? 1 : length(var.local_networks)
-  name                            = var.gateway_connection_type == "ExpressRoute" ? "localgw-expressroute-connection" : "localgw-connection-${var.local_networks[count.index].local_gw_name}"
-  resource_group_name             = data.azurerm_resource_group.rg.name
-  location                        = data.azurerm_resource_group.rg.location
+  name                            = var.gateway_connection_type == "ExpressRoute" ? "vgw-expcon-${var.local_networks[count.index].local_gw_name}-${var.env_code}-${var.region_code}" : "vgw-con-${var.local_networks[count.index].local_gw_name}-${var.env_code}-${var.region_code}"
+  resource_group_name             = var.resource_group_name
+  location                        = var.location
   type                            = var.gateway_connection_type
   virtual_network_gateway_id      = azurerm_virtual_network_gateway.vpngw.id
   local_network_gateway_id        = var.gateway_connection_type != "ExpressRoute" ? azurerm_local_network_gateway.localgw[count.index].id : null
@@ -143,6 +157,7 @@ resource "azurerm_virtual_network_gateway_connection" "az-hub-onprem" {
   peer_virtual_network_gateway_id = var.gateway_connection_type == "Vnet2Vnet" ? var.peer_virtual_network_gateway_id : null
   shared_key                      = var.gateway_connection_type != "ExpressRoute" ? var.local_networks[count.index].shared_key : null
   connection_protocol             = var.gateway_connection_type == "IPSec" && var.vpn_gw_sku == ["VpnGw1", "VpnGw2", "VpnGw3", "VpnGw1AZ", "VpnGw2AZ", "VpnGw3AZ"] ? var.gateway_connection_protocol : null
+
 
   dynamic "ipsec_policy" {
     for_each = var.local_networks_ipsec_policy != null ? [true] : []
@@ -157,5 +172,19 @@ resource "azurerm_virtual_network_gateway_connection" "az-hub-onprem" {
       sa_lifetime      = var.local_networks_ipsec_policy.sa_lifetime
     }
   }
-  tags = merge({ "ResourceName" = var.gateway_connection_type == "ExpressRoute" ? "localgw-expressroute-connection" : "localgw-connection-${var.local_networks[count.index].local_gw_name}" }, var.tags, )
+
+  dynamic "traffic_selector_policy" {
+    for_each = (
+      var.gateway_connection_type == "IPsec" &&
+      length(try(var.local_networks_ipsec_policy.traffic_selector_local_cidrs, [])) > 0 &&
+      length(try(var.local_networks_ipsec_policy.traffic_selector_remote_cidrs, [])) > 0
+    ) ? [true] : []
+    content {
+      local_address_cidrs  = var.local_networks_ipsec_policy.traffic_selector_local_cidrs
+      remote_address_cidrs = var.local_networks_ipsec_policy.traffic_selector_remote_cidrs
+    }
+  }
+
+
+  tags = merge({ "ResourceName" = var.gateway_connection_type == "ExpressRoute" ? "vgw-expcon-${var.local_networks[count.index].local_gw_name}-${var.env_code}-${var.region_code}" : "vgw-con-${var.local_networks[count.index].local_gw_name}-${var.env_code}-${var.region_code}" }, var.tags, )
 }
